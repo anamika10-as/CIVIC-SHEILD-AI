@@ -35,7 +35,8 @@ export const SocketProvider = ({ children }) => {
 
     fetchNotifications();
 
-    const s = io(API_BASE_URL || window.location.origin, {
+    const socketUrl = (import.meta.env.VITE_SOCKET_URL || API_BASE_URL || window.location.origin).replace(/\/+$/, '');
+    const s = io(socketUrl, {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,

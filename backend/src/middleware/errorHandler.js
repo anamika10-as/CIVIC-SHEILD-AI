@@ -25,14 +25,17 @@ export const errorHandler = (err, _req, res, _next) => {
     message = `A record with that ${field} already exists.`;
   } else if (err.code === 'LIMIT_FILE_SIZE') {
     statusCode = 400;
-    message = 'Image file is too large. Maximum allowed size is 5 MB per photo.';
+    message = 'Uploaded file is too large (max 5 MB per photo / 15 MB per video).';
   } else if (err.code === 'LIMIT_FILE_COUNT') {
     statusCode = 400;
-    message = 'Maximum of 4 photographs can be uploaded per incident.';
+    message = 'Too many files uploaded in a single request (max 5 files).';
   }
 
   if (statusCode >= 500) {
     console.error('[ERROR]', err);
+    if (process.env.NODE_ENV === 'production') {
+      message = 'Internal server error. Please try again later.';
+    }
   }
 
   res.status(statusCode).json({

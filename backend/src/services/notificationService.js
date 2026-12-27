@@ -1,5 +1,6 @@
 import { Notification } from '../models/Notification.js';
 import { User } from '../models/User.js';
+import { ADMIN_ROLES } from '../middleware/auth.js';
 
 let ioInstance = null;
 
@@ -14,7 +15,9 @@ export const emitToRoom = (room, event, payload) => {
 };
 
 export const emitToAdmins = (event, payload) => {
-  emitToRoom('role:admin', event, payload);
+  for (const role of ADMIN_ROLES) {
+    emitToRoom(`role:${role}`, event, payload);
+  }
 };
 
 export const createAndEmitNotification = async ({
@@ -51,7 +54,10 @@ export const notifyAllAdmins = async ({
   relatedReportId = '',
   isDemo = false,
 }) => {
-  const admins = await User.find({ role: 'admin', isActive: true }).select('_id');
+  const admins = await User.find({
+    role: { $in: [...ADMIN_ROLES] },
+    isActive: true,
+  }).select('_id');
   if (!admins.length) return [];
 
   const docs = await Notification.insertMany(

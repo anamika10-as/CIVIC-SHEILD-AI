@@ -3,6 +3,7 @@ import { DEMO_ACCOUNTS, seedDemoData } from '../services/demoSeedService.js';
 import { recordAuditLog } from '../services/auditService.js';
 
 export const getDemoInfo = (_req, res) => {
+  const exposeCredentials = env.ALLOW_DEMO_RESET && env.NODE_ENV !== 'production';
   res.json({
     success: true,
     allowReset: env.ALLOW_DEMO_RESET,
@@ -10,7 +11,7 @@ export const getDemoInfo = (_req, res) => {
     accounts: DEMO_ACCOUNTS.map(({ name, email, password, role }) => ({
       name,
       email,
-      password,
+      ...(exposeCredentials ? { password } : {}),
       role,
     })),
     scenarioSteps: [

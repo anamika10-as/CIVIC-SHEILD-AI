@@ -21,10 +21,10 @@ const startServer = async () => {
   }
 
   const server = http.createServer(app);
-  initSocket(server);
+  const io = initSocket(server);
 
-  server.listen(env.PORT, () => {
-    console.log(`[CivicShield AI] API & Socket.IO listening on http://localhost:${env.PORT}`);
+  server.listen(env.PORT, '0.0.0.0', () => {
+    console.log(`[CivicShield AI] API & Socket.IO listening on 0.0.0.0:${env.PORT} (${env.NODE_ENV})`);
     console.log(
       `[AI Engine] Mode: ${env.GROQ_API_KEY ? `Groq (${env.GROQ_MODEL})` : 'Transparent rule-based fallback (set GROQ_API_KEY to enable Groq)'}`
     );
@@ -32,7 +32,11 @@ const startServer = async () => {
 
   const shutdown = () => {
     console.log('[CivicShield AI] Shutting down gracefully...');
-    server.close(() => process.exit(0));
+    const forceExit = setTimeout(() => process.exit(0), 10000);
+    forceExit.unref?.();
+    io.close(() => {
+      server.close(() => process.exit(0));
+    });
   };
 
   process.on('SIGINT', shutdown);

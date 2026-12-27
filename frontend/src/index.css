@@ -25,8 +25,38 @@
   }
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
+/* Explicit high-contrast white button (immune to dark-mode .bg-white remapping) */
+.cs-btn-white,
+html.dark .cs-btn-white {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+  border-color: #CBD5E1 !important;
+}
+.cs-btn-white:hover,
+html.dark .cs-btn-white:hover {
+  background-color: #F1F5F9 !important;
+  color: #0F172A !important;
+}
+
 html.dark .bg-white {
   background-color: #111C34;
+}
+
+html.dark .bg-\[\#F4F7FB\] {
+  background-color: #0A1224;
+}
+
+html.dark .text-\[\#0F172A\],
+html.dark .text-slate-900 {
+  color: #F1F5F9;
+}
+
+html.dark .text-\[\#64748B\] {
+  color: #CBD5E1;
 }
 
 html.dark .bg-canvas {

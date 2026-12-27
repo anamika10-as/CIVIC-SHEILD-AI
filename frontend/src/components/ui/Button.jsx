@@ -3,10 +3,12 @@ import { Loader2 } from 'lucide-react';
 
 const VARIANTS = {
   primary: 'bg-navy-800 text-white hover:bg-navy-700 border-navy-800 focus:ring-navy-400',
-  emergency: 'bg-emergency-500 text-white hover:bg-emergency-600 border-emergency-500 focus:ring-emergency-400',
+  emergency: 'bg-[#EF4444] text-white hover:bg-[#DC2626] border-[#EF4444] focus:ring-red-400 shadow-sm',
   teal: 'bg-teal-600 text-white hover:bg-teal-700 border-teal-600 focus:ring-teal-400',
-  secondary: 'bg-white text-navy-800 hover:bg-slate-50 border-slate-300 focus:ring-navy-300',
-  ghost: 'bg-transparent text-slate-600 hover:bg-slate-100 hover:text-navy-800 border-transparent',
+  secondary: 'bg-white text-slate-900 hover:bg-slate-100 border-slate-300 focus:ring-navy-300 font-semibold',
+  white: 'cs-btn-white bg-white text-slate-900 hover:bg-slate-100 border-slate-300 focus:ring-teal-400 font-semibold shadow-sm',
+  darkOutline: 'bg-transparent text-white hover:bg-white/10 border-white/35 focus:ring-teal-400 font-semibold',
+  ghost: 'bg-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-900 border-transparent',
   dangerOutline: 'bg-white text-emergency-600 hover:bg-emergency-50 border-emergency-200 focus:ring-emergency-300',
 };
 

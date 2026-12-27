@@ -51,8 +51,23 @@ html.dark .bg-\[\#F4F7FB\] {
 }
 
 html.dark .text-\[\#0F172A\],
+html.dark .text-\[\#14233F\],
+html.dark .text-\[\#17243B\],
 html.dark .text-slate-900 {
   color: #F1F5F9;
+}
+
+html.dark .border-\[\#E5EAF1\] {
+  border-color: #1E293B;
+}
+
+.cs-welcome-panel {
+  background: linear-gradient(135deg, #F0FBF9 0%, #FFFFFF 55%, #EDF3FA 100%);
+  border-color: #CFEAE7;
+}
+html.dark .cs-welcome-panel {
+  background: linear-gradient(135deg, #11223E 0%, #101D36 60%, #0E1A30 100%);
+  border-color: #1F3A52;
 }
 
 html.dark .text-\[\#64748B\] {

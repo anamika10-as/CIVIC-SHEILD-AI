@@ -36,6 +36,8 @@ export const createIncident = async (req, res, next) => {
       latitude,
       longitude,
       coordinateSource,
+      coordinateAccuracyMeters,
+      locationConfirmed,
       isDemo,
       isSos,
       isAnonymous,
@@ -88,10 +90,22 @@ export const createIncident = async (req, res, next) => {
       ...(hasCoords
         ? {
             coordinates: { type: 'Point', coordinates: coordsPair },
-            coordinateSource: coordinateSource === 'gps' ? 'gps' : 'map_picker',
+            coordinateSource:
+              coordinateSource === 'gps'
+                ? 'gps'
+                : coordinateSource === 'manual'
+                ? 'manual'
+                : 'map_picker',
+            coordinateAccuracyMeters:
+              typeof coordinateAccuracyMeters === 'number' && Number.isFinite(coordinateAccuracyMeters)
+                ? Math.round(coordinateAccuracyMeters)
+                : null,
+            locationConfirmed: Boolean(locationConfirmed),
           }
         : {
             coordinateSource: 'none',
+            coordinateAccuracyMeters: null,
+            locationConfirmed: Boolean(locationConfirmed),
           }),
       severity: 'Medium',
       severitySource: 'ai_preliminary',

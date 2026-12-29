@@ -169,8 +169,18 @@ const incidentSchema = new mongoose.Schema(
     },
     coordinateSource: {
       type: String,
-      enum: ['gps', 'map_picker', 'none'],
+      enum: ['gps', 'map_picker', 'manual', 'none'],
       default: 'none',
+    },
+    coordinateAccuracyMeters: {
+      type: Number,
+      default: null,
+      min: 0,
+      max: 100000,
+    },
+    locationConfirmed: {
+      type: Boolean,
+      default: false,
     },
     address: {
       type: String,

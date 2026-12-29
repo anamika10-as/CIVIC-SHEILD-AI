@@ -100,7 +100,18 @@ export const createIncidentSchema = z.object({
     .refine((v) => v === null || (!Number.isNaN(v) && v >= -180 && v <= 180), {
       message: 'Longitude must be between -180 and 180',
     }),
-  coordinateSource: z.enum(['gps', 'map_picker', 'none']).optional().default('none'),
+  coordinateSource: z.enum(['gps', 'map_picker', 'manual', 'none']).optional().default('none'),
+  coordinateAccuracyMeters: z
+    .union([z.number(), z.string(), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === '' || v === null || v === undefined ? null : Number(v)))
+    .refine((v) => v === null || (Number.isFinite(v) && v >= 0 && v <= 100000), {
+      message: 'GPS accuracy must be between 0 and 100000 meters',
+    }),
+  locationConfirmed: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
   isDemo: z
     .union([z.boolean(), z.string()])
     .optional()
@@ -113,7 +124,10 @@ export const createIncidentSchema = z.object({
     .union([z.boolean(), z.string()])
     .optional()
     .transform((v) => v === true || v === 'true'),
-});
+}).refine(
+  (data) => (data.latitude === null) === (data.longitude === null),
+  { message: 'Provide both latitude and longitude together, or omit both.' }
+);
 
 export const updateIncidentStatusSchema = z.object({
   incidentStatus: z.enum(INCIDENT_STATUSES),

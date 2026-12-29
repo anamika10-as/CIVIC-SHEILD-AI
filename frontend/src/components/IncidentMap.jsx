@@ -308,28 +308,50 @@ export const IncidentMap = ({
     setGeoMessage('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude, longitude } = pos.coords;
+        const { latitude, longitude, accuracy } = pos.coords;
         const map = mapRef.current;
         if (map) {
           if (userMarkerRef.current) userMarkerRef.current.remove();
-          userMarkerRef.current = L.circleMarker([latitude, longitude], {
+          const group = L.layerGroup().addTo(map);
+          if (Number.isFinite(accuracy) && accuracy > 0) {
+            L.circle([latitude, longitude], {
+              radius: Math.min(accuracy, 2500),
+              color: '#0284C7',
+              fillColor: '#38BDF8',
+              fillOpacity: 0.14,
+              weight: 1.5,
+              dashArray: '4 4',
+            }).addTo(group);
+          }
+          L.circleMarker([latitude, longitude], {
             radius: 8,
-            color: '#16B8A6',
-            fillColor: '#16B8A6',
-            fillOpacity: 0.9,
-            weight: 3,
+            color: '#FFFFFF',
+            fillColor: '#0284C7',
+            fillOpacity: 0.95,
+            weight: 2.5,
           })
-            .addTo(map)
-            .bindPopup('<div style="padding:8px;font-size:12px;"><b>Your current location</b></div>');
-          map.setView([latitude, longitude], 13);
+            .addTo(group)
+            .bindPopup(
+              `<div style="padding:8px;font-size:12px;"><b>Your current location</b>${
+                Number.isFinite(accuracy) && accuracy > 0 ? `<br/>Accuracy: ±${Math.round(accuracy)} m` : ''
+              }</div>`
+            );
+          userMarkerRef.current = group;
+          map.setView([latitude, longitude], 14);
         }
         setLocating(false);
       },
-      () => {
-        setGeoMessage('Location permission denied. Your location was not accessed.');
+      (err) => {
+        setGeoMessage(
+          err?.code === 3
+            ? 'Location request timed out. Try again or pan the map manually.'
+            : err?.code === 2
+            ? 'GPS location unavailable on this device.'
+            : 'Location permission denied. Your location was not accessed.'
+        );
         setLocating(false);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
 

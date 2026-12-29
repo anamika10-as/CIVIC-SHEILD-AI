@@ -17,7 +17,8 @@ import { Layout } from '../../components/Layout';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { SeverityBadge } from '../../components/ui/Badge';
-import { LocationPickerMap } from '../../components/LocationPickerMap';
+import { CurrentLocationCard } from '../../components/CurrentLocationCard';
+import { useAutoLocation, isValidLatLng } from '../../lib/geolocation';
 import { INCIDENT_CATEGORIES, SAFETY_DISCLAIMER } from '../../lib/constants';
 import { api, getErrorMessage } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
@@ -38,12 +39,12 @@ export const ReportIncidentPage = () => {
     longitude: null,
     accuracyMeters: null,
     coordinateSource: 'none',
+    locationConfirmed: false,
     isAnonymous: false,
   });
   const [files, setFiles] = useState([]);
   const [previews, setPreviews] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [locating, setLocating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
@@ -137,30 +138,30 @@ export const ReportIncidentPage = () => {
     }
   };
 
-  const captureGPS = () => {
-    if (!navigator.geolocation) {
-      toast.error('Geolocation is not supported in this browser.');
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm((f) => ({
-          ...f,
-          latitude: Number(pos.coords.latitude.toFixed(6)),
-          longitude: Number(pos.coords.longitude.toFixed(6)),
-          accuracyMeters: Math.round(pos.coords.accuracy || 0),
-          coordinateSource: 'gps',
-        }));
-        toast.success('GPS coordinates captured with your permission.');
-        setLocating(false);
-      },
-      () => {
-        toast.error('Location permission denied. Pin on the map or enter an address manually.');
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  const gps = useAutoLocation({
+    autoDetect: true,
+    onDetected: ({ latitude, longitude, accuracyMeters, address }) => {
+      setForm((f) => ({
+        ...f,
+        latitude,
+        longitude,
+        accuracyMeters,
+        coordinateSource: 'gps',
+        address: address || f.address,
+      }));
+    },
+  });
+
+  const handleManualLocation = ({ latitude, longitude, accuracyMeters, address, source }) => {
+    gps.markManualOverride();
+    setForm((f) => ({
+      ...f,
+      latitude,
+      longitude,
+      accuracyMeters,
+      coordinateSource: source,
+      address: address !== null && address !== undefined ? address : f.address,
+    }));
   };
 
   const handleFileChange = (e) => {
@@ -192,10 +193,19 @@ export const ReportIncidentPage = () => {
       fd.append('address', form.address);
       fd.append('contactDetails', form.contactDetails);
       fd.append('coordinateSource', form.coordinateSource);
+      fd.append('locationConfirmed', String(Boolean(form.locationConfirmed)));
       fd.append('isAnonymous', String(Boolean(form.isAnonymous)));
       if (form.latitude !== null && form.longitude !== null) {
+        if (!isValidLatLng(form.latitude, form.longitude)) {
+          setError('Invalid coordinates selected. Please refresh GPS or choose a valid point on the map.');
+          setSubmitting(false);
+          return;
+        }
         fd.append('latitude', String(form.latitude));
         fd.append('longitude', String(form.longitude));
+        if (typeof form.accuracyMeters === 'number' && Number.isFinite(form.accuracyMeters)) {
+          fd.append('coordinateAccuracyMeters', String(form.accuracyMeters));
+        }
       }
       files.forEach((f) => fd.append('images', f));
 
@@ -262,7 +272,7 @@ export const ReportIncidentPage = () => {
                 setAiTip(null);
                 setForm({
                   title: '', category: 'Flood', description: '', address: '', contactDetails: '',
-                  latitude: null, longitude: null, accuracyMeters: null, coordinateSource: 'none', isAnonymous: false,
+                  latitude: null, longitude: null, accuracyMeters: null, coordinateSource: 'none', locationConfirmed: false, isAnonymous: false,
                 });
               }}
             >
@@ -462,53 +472,36 @@ export const ReportIncidentPage = () => {
               )}
             </div>
 
-            {/* Location */}
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-navy-800">{t('report.locationLabel')}</label>
-                <div className="flex items-center gap-2">
-                  <Button type="button" size="sm" variant="secondary" loading={locating} onClick={captureGPS}>
-                    <LocateFixed className="w-3.5 h-3.5" /> {t('report.useGps')}
-                  </Button>
-                  {form.latitude !== null && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        setForm((f) => ({ ...f, latitude: null, longitude: null, accuracyMeters: null, coordinateSource: 'none' }))
-                      }
-                    >
-                      {t('report.clearPin')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <input
-                value={form.address}
-                onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
-                placeholder={t('report.addressPlaceholder')}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <LocationPickerMap
+            {/* Automatic GPS & Manual Location Card */}
+            <div className="pt-2 border-t border-slate-100">
+              <CurrentLocationCard
                 latitude={form.latitude}
                 longitude={form.longitude}
-                onPick={(lat, lng, src) =>
+                address={form.address}
+                accuracyMeters={form.accuracyMeters}
+                coordinateSource={form.coordinateSource}
+                locationConfirmed={form.locationConfirmed}
+                gpsStatus={gps.status}
+                gpsMessage={gps.message}
+                geocodeNote={gps.geocodeNote}
+                geocoding={gps.geocoding}
+                userPosition={gps.userPosition}
+                onRefreshGps={gps.refreshLocation}
+                onManualChange={handleManualLocation}
+                onAddressChange={(addr) => setForm((f) => ({ ...f, address: addr }))}
+                onConfirmChange={(val) => setForm((f) => ({ ...f, locationConfirmed: val }))}
+                onClear={() => {
+                  gps.markManualOverride();
                   setForm((f) => ({
                     ...f,
-                    latitude: Number(lat.toFixed(6)),
-                    longitude: Number(lng.toFixed(6)),
+                    latitude: null,
+                    longitude: null,
                     accuracyMeters: null,
-                    coordinateSource: src,
-                  }))
-                }
+                    coordinateSource: 'none',
+                    locationConfirmed: false,
+                  }));
+                }}
               />
-              {form.latitude !== null && (
-                <p className="text-[11px] font-mono text-teal-700">
-                  Pinned: {form.latitude}, {form.longitude} ({form.coordinateSource}
-                  {form.accuracyMeters ? `, ±${form.accuracyMeters}m` : ''})
-                </p>
-              )}
             </div>
 
             <div>

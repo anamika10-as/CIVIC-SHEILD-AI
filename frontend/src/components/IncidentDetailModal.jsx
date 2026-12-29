@@ -162,7 +162,11 @@ export const IncidentDetailModal = ({ incident, onClose, onRefresh, footer }) =>
               <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span>
                 {coords
-                  ? `Stored GPS: ${coords} (${incident.coordinateSource})`
+                  ? `Stored GPS: ${coords} (${incident.coordinateSource}${
+                      incident.coordinateAccuracyMeters
+                        ? `, ±${incident.coordinateAccuracyMeters}m`
+                        : ''
+                    }${incident.locationConfirmed ? ', confirmed' : ''})`
                   : 'No coordinates stored'}
               </span>
             </div>

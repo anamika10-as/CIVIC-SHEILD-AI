@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { PhoneCall, AlertTriangle, LocateFixed, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { PhoneCall, AlertTriangle, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { Layout } from '../../components/Layout';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { LocationPickerMap } from '../../components/LocationPickerMap';
+import { CurrentLocationCard } from '../../components/CurrentLocationCard';
+import { useAutoLocation, isValidLatLng } from '../../lib/geolocation';
 import { INCIDENT_CATEGORIES, OFFICIAL_HELPLINES } from '../../lib/constants';
 import { api, getErrorMessage } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
@@ -16,31 +17,28 @@ export const SosPage = () => {
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState('');
   const [coords, setCoords] = useState(null);
+  const [locationConfirmed, setLocationConfirmed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [sending, setSending] = useState(false);
   const [submittedId, setSubmittedId] = useState('');
 
-  const grabGps = () => {
-    if (!navigator.geolocation) return toast.error('Geolocation not supported.');
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          accuracy: Math.round(pos.coords.accuracy || 0),
-          source: 'gps',
-        });
-        toast.success('GPS location attached with your consent.');
-        setLocating(false);
-      },
-      () => {
-        toast.error('Location permission denied.');
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  const gps = useAutoLocation({
+    autoDetect: true,
+    onDetected: ({ latitude, longitude, accuracyMeters, address: resolvedAddr }) => {
+      setCoords({
+        lat: latitude,
+        lng: longitude,
+        accuracy: accuracyMeters,
+        source: 'gps',
+      });
+      if (resolvedAddr) setAddress((prev) => prev || resolvedAddr);
+    },
+  });
+
+  const handleManualLocation = ({ latitude, longitude, accuracyMeters, address: nextAddr, source }) => {
+    gps.markManualOverride();
+    setCoords({ lat: latitude, lng: longitude, accuracy: accuracyMeters, source });
+    if (nextAddr !== null && nextAddr !== undefined) setAddress(nextAddr);
   };
 
   const submitSos = async (e) => {
@@ -56,9 +54,13 @@ export const SosPage = () => {
       fd.append('address', address.trim());
       fd.append('isSos', 'true');
       fd.append('coordinateSource', coords?.source || 'none');
-      if (coords) {
+      fd.append('locationConfirmed', String(Boolean(locationConfirmed)));
+      if (coords && isValidLatLng(coords.lat, coords.lng)) {
         fd.append('latitude', String(coords.lat));
         fd.append('longitude', String(coords.lng));
+        if (typeof coords.accuracy === 'number' && Number.isFinite(coords.accuracy)) {
+          fd.append('coordinateAccuracyMeters', String(coords.accuracy));
+        }
       }
       const { data } = await api.post('/incidents', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -134,26 +136,29 @@ export const SosPage = () => {
                 placeholder={t('sos.descPlaceholder')}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
-              <div className="flex flex-wrap gap-2">
-                <input
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder={t('sos.addressPlaceholder')}
-                  className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <Button type="button" variant="secondary" loading={locating} onClick={grabGps}>
-                  <LocateFixed className="w-4 h-4" />
-                  {coords ? `${coords.lat}, ${coords.lng}` : t('sos.shareGps')}
-                </Button>
-              </div>
-              <LocationPickerMap
+              <CurrentLocationCard
+                compactMap
                 latitude={coords?.lat ?? null}
                 longitude={coords?.lng ?? null}
-                onPick={(lat, lng, source) => setCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)), source })}
+                address={address}
+                accuracyMeters={coords?.accuracy ?? null}
+                coordinateSource={coords?.source || 'none'}
+                locationConfirmed={locationConfirmed}
+                gpsStatus={gps.status}
+                gpsMessage={gps.message}
+                geocodeNote={gps.geocodeNote}
+                geocoding={gps.geocoding}
+                userPosition={gps.userPosition}
+                onRefreshGps={gps.refreshLocation}
+                onManualChange={handleManualLocation}
+                onAddressChange={setAddress}
+                onConfirmChange={setLocationConfirmed}
+                onClear={() => {
+                  gps.markManualOverride();
+                  setCoords(null);
+                  setLocationConfirmed(false);
+                }}
               />
-              {coords?.accuracy > 0 && (
-                <p className="text-[11px] font-mono text-teal-700">GPS accuracy: ±{coords.accuracy}m</p>
-              )}
               <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5" />
                 <span>{t('sos.confirmLabel')}</span>

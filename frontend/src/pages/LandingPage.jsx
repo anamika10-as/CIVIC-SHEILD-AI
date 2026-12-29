@@ -728,7 +728,7 @@ export const LandingPage = () => {
           </Link>
         </div>
         <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-card bg-white p-2">
-          <IncidentMap incidents={publicIncidents} height="400px" showFilters />
+          <IncidentMap incidents={publicIncidents} height="400px" showFilters autoLocate={false} />
         </div>
       </section>
 

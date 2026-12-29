@@ -27,11 +27,12 @@ export const LocationPickerMap = ({
     if (!containerRef.current || mapRef.current) return;
 
     const hasInitial = isValidLatLng(latitude, longitude);
-    const initialCenter = hasInitial ? [latitude, longitude] : [28.6139, 77.209];
+    // Neutral overview until real GPS coordinates or a manual pin are provided (no hardcoded Delhi default)
+    const initialCenter = hasInitial ? [latitude, longitude] : [20.5937, 78.9629];
 
     const map = L.map(containerRef.current, {
       center: initialCenter,
-      zoom: hasInitial ? 15 : 11,
+      zoom: hasInitial ? 15 : 5,
     });
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {

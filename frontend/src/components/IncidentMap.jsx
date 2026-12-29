@@ -15,13 +15,18 @@ import {
   Map as MapIcon,
   Building2,
   Search,
+  RefreshCw,
 } from 'lucide-react';
 import { INCIDENT_CATEGORIES, SEVERITY_COLORS, SEVERITY_LEVELS } from '../lib/constants';
 import { hasValidCoords, formatRelativeTime } from '../lib/formatters';
+import { GEOLOCATION_OPTIONS, isValidLatLng } from '../lib/geolocation';
 import { Button } from './ui/Button';
 import { SeverityBadge, VerificationBadge, StatusBadge, DemoTag } from './ui/Badge';
 
-const DEFAULT_CENTER = [28.6139, 77.209];
+// Neutral wide-area overview used ONLY until actual GPS coordinates or stored incidents load
+const NEUTRAL_OVERVIEW_CENTER = [20.5937, 78.9629];
+const NEUTRAL_OVERVIEW_ZOOM = 5;
+const USER_GPS_ZOOM = 15;
 
 const escapeHtml = (str = '') =>
   String(str)
@@ -39,6 +44,7 @@ export const IncidentMap = ({
   height = '440px',
   showFilters = true,
   allowUnverifiedToggle = false,
+  autoLocate = true,
 }) => {
   const wrapperRef = useRef(null);
   const containerRef = useRef(null);
@@ -47,7 +53,11 @@ export const IncidentMap = ({
   const heatLayerRef = useRef(null);
   const facilityLayerRef = useRef(null);
   const riskClusterLayerRef = useRef(null);
-  const userMarkerRef = useRef(null);
+  const userLayerRef = useRef(null);
+  const mountedRef = useRef(true);
+  const autoLocateAttemptedRef = useRef(false);
+  const userCenteredRef = useRef(false);
+  const hasFittedIncidentsRef = useRef(false);
 
   const [categoryFilter, setCategoryFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
@@ -60,7 +70,9 @@ export const IncidentMap = ({
   const [showRiskClusters, setShowRiskClusters] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [geoStatus, setGeoStatus] = useState('idle'); // idle | detecting | detected | denied | unavailable
   const [geoMessage, setGeoMessage] = useState('');
+  const [userCoords, setUserCoords] = useState(null); // { lat, lng, accuracy }
 
   const filteredIncidents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -94,8 +106,8 @@ export const IncidentMap = ({
     if (viewMode !== 'map' || !containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: DEFAULT_CENTER,
-      zoom: 12,
+      center: NEUTRAL_OVERVIEW_CENTER,
+      zoom: NEUTRAL_OVERVIEW_ZOOM,
       scrollWheelZoom: true,
     });
 
@@ -118,17 +130,20 @@ export const IncidentMap = ({
     const heatLayer = L.layerGroup();
     const facilityLayer = L.layerGroup();
     const riskClusterLayer = L.layerGroup();
+    const userLayer = L.layerGroup();
 
     map.addLayer(cluster);
     map.addLayer(heatLayer);
     map.addLayer(facilityLayer);
     map.addLayer(riskClusterLayer);
+    map.addLayer(userLayer);
 
     mapRef.current = map;
     clusterRef.current = cluster;
     heatLayerRef.current = heatLayer;
     facilityLayerRef.current = facilityLayer;
     riskClusterLayerRef.current = riskClusterLayer;
+    userLayerRef.current = userLayer;
 
     return () => {
       map.remove();
@@ -137,8 +152,16 @@ export const IncidentMap = ({
       heatLayerRef.current = null;
       facilityLayerRef.current = null;
       riskClusterLayerRef.current = null;
+      userLayerRef.current = null;
     };
   }, [viewMode]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (mapRef.current) {
@@ -294,65 +317,138 @@ export const IncidentMap = ({
       });
     }
 
-    if (bounds.length > 0) {
+    // Only auto-fit to stored incidents if the user's actual GPS location has NOT centered the map
+    if (bounds.length > 0 && !userCenteredRef.current && !hasFittedIncidentsRef.current) {
+      hasFittedIncidentsRef.current = true;
       map.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
     }
   }, [validIncidents, validFacilities, clusters, showHeatmap, showFacilities, showRiskClusters, onSelectIncident]);
 
-  const locateUser = () => {
-    if (!navigator.geolocation) {
-      setGeoMessage('Geolocation is not supported by your browser.');
+  // Draw / update user's blue current-location marker + accuracy circle (separate from incidents)
+  const renderUserLocationLayer = (coords) => {
+    const userLayer = userLayerRef.current;
+    if (!userLayer || !coords || !isValidLatLng(coords.lat, coords.lng)) return;
+
+    userLayer.clearLayers();
+    if (Number.isFinite(coords.accuracy) && coords.accuracy > 0) {
+      L.circle([coords.lat, coords.lng], {
+        radius: Math.min(coords.accuracy, 5000),
+        color: '#2563EB',
+        fillColor: '#3B82F6',
+        fillOpacity: 0.14,
+        weight: 1.5,
+      }).addTo(userLayer);
+    }
+
+    const blueMarker = L.circleMarker([coords.lat, coords.lng], {
+      radius: 9,
+      color: '#FFFFFF',
+      fillColor: '#2563EB',
+      fillOpacity: 1,
+      weight: 3,
+      pane: 'markerPane',
+    })
+      .addTo(userLayer)
+      .bindPopup(
+        `<div style="padding:10px;font-family:Inter,system-ui,sans-serif;font-size:12px;">
+          <div style="font-weight:700;color:#1D4ED8;margin-bottom:2px;">Your Current Location</div>
+          <div style="font-family:monospace;font-size:11px;color:#334155;">${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}</div>
+          ${
+            Number.isFinite(coords.accuracy) && coords.accuracy > 0
+              ? `<div style="font-size:11px;color:#64748B;margin-top:2px;">GPS accuracy: ±${Math.round(coords.accuracy)} m</div>`
+              : ''
+          }
+        </div>`
+      );
+    return blueMarker;
+  };
+
+  // Re-attach user marker cleanly if map view mode switches back from list -> map
+  useEffect(() => {
+    if (viewMode === 'map' && userCoords) {
+      renderUserLocationLayer(userCoords);
+    }
+  }, [viewMode, userCoords]);
+
+  const locateUser = ({ forceCenter = true } = {}) => {
+    const isLocalhost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (!window.isSecureContext && !isLocalhost) {
+      setGeoStatus('unavailable');
+      setGeoMessage('Unable to detect location: browser geolocation requires HTTPS.');
       return;
     }
+    if (!navigator.geolocation) {
+      setGeoStatus('unavailable');
+      setGeoMessage('Unable to detect location: geolocation is not supported by your browser.');
+      return;
+    }
+
     setLocating(true);
+    setGeoStatus('detecting');
     setGeoMessage('');
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude, longitude, accuracy } = pos.coords;
-        const map = mapRef.current;
-        if (map) {
-          if (userMarkerRef.current) userMarkerRef.current.remove();
-          const group = L.layerGroup().addTo(map);
-          if (Number.isFinite(accuracy) && accuracy > 0) {
-            L.circle([latitude, longitude], {
-              radius: Math.min(accuracy, 2500),
-              color: '#0284C7',
-              fillColor: '#38BDF8',
-              fillOpacity: 0.14,
-              weight: 1.5,
-              dashArray: '4 4',
-            }).addTo(group);
-          }
-          L.circleMarker([latitude, longitude], {
-            radius: 8,
-            color: '#FFFFFF',
-            fillColor: '#0284C7',
-            fillOpacity: 0.95,
-            weight: 2.5,
-          })
-            .addTo(group)
-            .bindPopup(
-              `<div style="padding:8px;font-size:12px;"><b>Your current location</b>${
-                Number.isFinite(accuracy) && accuracy > 0 ? `<br/>Accuracy: ±${Math.round(accuracy)} m` : ''
-              }</div>`
-            );
-          userMarkerRef.current = group;
-          map.setView([latitude, longitude], 14);
+        if (!mountedRef.current) return;
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const accuracy = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+
+        if (!isValidLatLng(lat, lng)) {
+          setGeoStatus('unavailable');
+          setGeoMessage('Unable to detect location: device returned invalid coordinates.');
+          setLocating(false);
+          return;
         }
+
+        const nextCoords = { lat, lng, accuracy };
+        setUserCoords(nextCoords);
+        setGeoStatus('detected');
+        setGeoMessage('');
         setLocating(false);
+
+        const marker = renderUserLocationLayer(nextCoords);
+        const map = mapRef.current;
+        if (map && forceCenter) {
+          userCenteredRef.current = true;
+          map.setView([lat, lng], USER_GPS_ZOOM);
+          marker?.openPopup?.();
+        }
       },
       (err) => {
-        setGeoMessage(
-          err?.code === 3
-            ? 'Location request timed out. Try again or pan the map manually.'
-            : err?.code === 2
-            ? 'GPS location unavailable on this device.'
-            : 'Location permission denied. Your location was not accessed.'
-        );
+        if (!mountedRef.current) return;
         setLocating(false);
+        if (err?.code === 1) {
+          setGeoStatus('denied');
+          setGeoMessage('Location permission denied. Enable location access in browser settings or browse incidents manually.');
+        } else if (err?.code === 3) {
+          setGeoStatus('unavailable');
+          setGeoMessage('Unable to detect location (GPS request timed out). Tap Refresh to try again.');
+        } else {
+          setGeoStatus('unavailable');
+          setGeoMessage('Unable to detect location on this device right now. Existing map view retained.');
+        }
       },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      GEOLOCATION_OPTIONS
     );
+  };
+
+  // Automatically request current GPS location ONCE when map mounts
+  useEffect(() => {
+    if (autoLocate && viewMode === 'map' && !autoLocateAttemptedRef.current) {
+      autoLocateAttemptedRef.current = true;
+      locateUser({ forceCenter: true });
+    }
+  }, [autoLocate, viewMode]);
+
+  const recenterToUser = () => {
+    if (userCoords && mapRef.current) {
+      userCenteredRef.current = true;
+      mapRef.current.setView([userCoords.lat, userCoords.lng], USER_GPS_ZOOM);
+    } else {
+      locateUser({ forceCenter: true });
+    }
   };
 
   return (
@@ -469,8 +565,15 @@ export const IncidentMap = ({
               {viewMode === 'map' ? 'List' : 'Map'}
             </button>
 
-            <Button size="sm" variant="secondary" loading={locating} onClick={locateUser}>
-              <LocateFixed className="w-3.5 h-3.5" />
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={locating}
+              onClick={recenterToUser}
+              title="My Location"
+            >
+              <LocateFixed className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden sm:inline">My Location</span>
             </Button>
 
             <button
@@ -484,19 +587,86 @@ export const IncidentMap = ({
         </div>
       )}
 
-      {geoMessage && (
-        <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-          {geoMessage}
+      {/* Current Location Status Bar */}
+      {(geoStatus !== 'idle' || autoLocate) && (
+        <div className="px-3 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                geoStatus === 'detected'
+                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                  : geoStatus === 'detecting'
+                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                  : geoStatus === 'denied' || geoStatus === 'unavailable'
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  geoStatus === 'detected'
+                    ? 'bg-blue-600'
+                    : geoStatus === 'detecting'
+                    ? 'bg-sky-500 animate-pulse'
+                    : geoStatus === 'denied' || geoStatus === 'unavailable'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400'
+                }`}
+              />
+              {geoStatus === 'detecting'
+                ? 'Detecting location...'
+                : geoStatus === 'detected'
+                ? 'Location detected'
+                : geoStatus === 'denied'
+                ? 'Location permission denied'
+                : geoStatus === 'unavailable'
+                ? 'Unable to detect location'
+                : 'Location ready'}
+            </span>
+            {userCoords && (
+              <span className="font-mono text-[11px] text-slate-600">
+                {userCoords.lat.toFixed(5)}, {userCoords.lng.toFixed(5)}
+                {userCoords.accuracy ? ` (±${userCoords.accuracy} m)` : ''}
+              </span>
+            )}
+            {geoMessage && (
+              <span className="text-[11px] text-amber-800 inline-flex items-center gap-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                {geoMessage}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={locating}
+            onClick={() => locateUser({ forceCenter: true })}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${locating ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
         </div>
       )}
 
       {viewMode === 'map' ? (
-        <div
-          ref={containerRef}
-          style={{ height: isFullscreen ? 'calc(100vh - 108px)' : height }}
-          className="w-full"
-        />
+        <div className="relative w-full">
+          <div
+            ref={containerRef}
+            style={{ height: isFullscreen ? 'calc(100vh - 108px)' : height }}
+            className="w-full"
+          />
+          <button
+            type="button"
+            onClick={recenterToUser}
+            disabled={locating}
+            aria-label="Center map on my location"
+            title="My Location"
+            className="absolute bottom-8 right-3 z-[450] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-md hover:bg-slate-100 disabled:opacity-60"
+          >
+            <LocateFixed className={`w-3.5 h-3.5 text-blue-600 ${locating ? 'animate-pulse' : ''}`} />
+            My Location
+          </button>
+        </div>
       ) : (
         <div
           className="overflow-y-auto divide-y divide-slate-100"
@@ -539,6 +709,10 @@ export const IncidentMap = ({
               {s}
             </span>
           ))}
+          <span className="inline-flex items-center gap-1.5 text-blue-700 border-l border-slate-300 pl-3">
+            <span className="w-2.5 h-2.5 rounded-full inline-block bg-blue-600 border border-white shadow-sm" />
+            Your Location (not an incident)
+          </span>
           <span className="inline-flex items-center gap-1.5 text-slate-500 border-l border-slate-300 pl-3">
             <span className="w-2.5 h-2.5 rounded-full inline-block bg-slate-400 border border-dashed border-navy-800" />
             Dashed = Unverified
